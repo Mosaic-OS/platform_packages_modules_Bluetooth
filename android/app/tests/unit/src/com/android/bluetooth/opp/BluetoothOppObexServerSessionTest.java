@@ -28,11 +28,13 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doCallRealMethod;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 
 import android.app.NotificationManager;
 import android.content.Context;
@@ -205,6 +207,16 @@ public class BluetoothOppObexServerSessionTest {
     }
 
     @Test
+    public void onPut_withMissingLengthInHeader_returnsLengthRequired() throws IOException {
+        HeaderSet headerSet = new HeaderSet();
+        headerSet.setHeader(HeaderSet.NAME, "file.txt");
+        doReturn(headerSet).when(mOperation).getReceivedHeader();
+
+        assertThat(mServerSession.onPut(mOperation))
+                .isEqualTo(ResponseCodes.OBEX_HTTP_LENGTH_REQUIRED);
+    }
+
+    @Test
     public void onPut_withZeroLengthNameInHeader_returnsHttpBadRequest() throws IOException {
         String name = "";
         long length = 10;
@@ -297,12 +309,40 @@ public class BluetoothOppObexServerSessionTest {
 
     @Test
     public void onPut_returnsObexHttpOk() throws IOException {
-        // The flow of this test is as follow
-        // onPut(mOperation) -> check many fileName, length, mimeType from op.getReceivedHeader()
-        // insert the newly received info into ContentResolver
-        // unblock the server and remove timeout message
-        // modify mInfo & mFileInfo, manipulate receiveFile() then return ResponseCodes.OBEX_HTTP_OK
+        setUpReceiveFile(mock(OutputStream.class));
+        assertThat(mServerSession.onPut(mOperation)).isEqualTo(ResponseCodes.OBEX_HTTP_OK);
+    }
 
+    @Test
+    public void onPut_withOutputCloseFailure_removesFailedFile() throws IOException {
+        OutputStream output = mock(OutputStream.class);
+        setUpReceiveFile(output);
+        doThrow(new IOException()).when(output).close();
+
+        assertThat(mServerSession.onPut(mOperation))
+                .isEqualTo(ResponseCodes.OBEX_HTTP_INTERNAL_ERROR);
+        assertThat(mServerSession.mInfo.mStatus).isEqualTo(BluetoothShare.STATUS_FILE_ERROR);
+        verify(mMethodProxy)
+                .contentResolverDelete(
+                        any(), eq(mServerSession.mFileInfo.mInsertUri), isNull(), isNull());
+    }
+
+    @Test
+    public void onPut_withOutputFlushFailure_closesOutputAndRemovesFailedFile() throws IOException {
+        OutputStream output = mock(OutputStream.class);
+        setUpReceiveFile(output);
+        doThrow(new IOException()).when(output).flush();
+
+        assertThat(mServerSession.onPut(mOperation))
+                .isEqualTo(ResponseCodes.OBEX_HTTP_INTERNAL_ERROR);
+        assertThat(mServerSession.mInfo.mStatus).isEqualTo(BluetoothShare.STATUS_FILE_ERROR);
+        verify(output).close();
+        verify(mMethodProxy)
+                .contentResolverDelete(
+                        any(), eq(mServerSession.mFileInfo.mInsertUri), isNull(), isNull());
+    }
+
+    private void setUpReceiveFile(OutputStream os) throws IOException {
         Assume.assumeTrue(
                 "Ignore test when if there is not media mounted",
                 Environment.getExternalStorageState().equals(Environment.MEDIA_MOUNTED));
@@ -369,13 +409,10 @@ public class BluetoothOppObexServerSessionTest {
 
         // manipulate ReceiveFile
         InputStream is = mock(InputStream.class);
-        OutputStream os = mock(OutputStream.class);
         doReturn(is).when(mOperation).openInputStream();
         doReturn(10).when(mOperation).getMaxPacketSize();
         doReturn(os).when(mMethodProxy).contentResolverOpenOutputStream(any(), eq(uri));
         doReturn((int) length, -1).when(is).read(any());
-
-        assertThat(mServerSession.onPut(mOperation)).isEqualTo(ResponseCodes.OBEX_HTTP_OK);
     }
 
     @Test

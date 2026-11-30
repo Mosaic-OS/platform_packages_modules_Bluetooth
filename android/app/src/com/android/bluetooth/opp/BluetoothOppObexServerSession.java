@@ -178,8 +178,8 @@ public class BluetoothOppObexServerSession extends ServerRequestHandler
             return ResponseCodes.OBEX_HTTP_BAD_REQUEST;
         }
 
-        if (length == 0) {
-            Log.w(TAG, "length is 0, reject the transfer");
+        if (length == null || length == 0) {
+            Log.w(TAG, "length is missing or 0, reject the transfer");
             return ResponseCodes.OBEX_HTTP_LENGTH_REQUIRED;
         }
 
@@ -454,11 +454,22 @@ public class BluetoothOppObexServerSession extends ServerRequestHandler
             }
         }
 
+        if (os != null) {
+            try (OutputStream output = os) {
+                output.flush();
+            } catch (IOException e) {
+                Log.e(TAG, "Error when closing stream after send");
+                if (position == fileInfo.mLength) {
+                    status = BluetoothShare.STATUS_FILE_ERROR;
+                }
+            }
+        }
+
         if (mInterrupted) {
             Log.d(TAG, "receiving file interrupted by user.");
             status = BluetoothShare.STATUS_CANCELED;
         } else {
-            if (position == fileInfo.mLength) {
+            if (position == fileInfo.mLength && status == -1) {
                 Log.d(TAG, "Receiving file completed for " + fileInfo.mFileName);
                 status = BluetoothShare.STATUS_SUCCESS;
             } else {
@@ -466,15 +477,6 @@ public class BluetoothOppObexServerSession extends ServerRequestHandler
                 if (status == -1) {
                     status = BluetoothShare.STATUS_UNKNOWN_ERROR;
                 }
-            }
-        }
-
-        if (os != null) {
-            try {
-                os.flush();
-                os.close();
-            } catch (IOException e) {
-                Log.e(TAG, "Error when closing stream after send");
             }
         }
         BluetoothOppUtility.cancelNotification(mContext);
