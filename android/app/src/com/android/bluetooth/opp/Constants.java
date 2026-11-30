@@ -41,6 +41,9 @@ import android.util.Log;
 import com.android.bluetooth.BluetoothMethodProxy;
 import com.android.obex.HeaderSet;
 
+import java.util.Locale;
+import java.util.function.Function;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /** Bluetooth OPP internal constant definitions */
@@ -114,32 +117,10 @@ public class Constants {
 
     static final int MIN_TO_MS = 60 * SEC_TO_MS;
 
-    /**
-     * The MIME type(s) of we could accept from other device. This is in essence a "acceptlist" of
-     * acceptable types. Today, restricted to images, audio, video and certain text types.
-     */
-    static final String[] ACCEPTABLE_SHARE_INBOUND_TYPES =
-            new String[] {
-                "image/*",
-                "video/*",
-                "audio/*",
-                "text/x-vcard",
-                "text/x-vcalendar",
-                "text/calendar",
-                "text/plain",
-                "text/html",
-                "text/xml",
-                "application/epub+zip",
-                "application/zip",
-                "application/vnd.ms-excel",
-                "application/msword",
-                "application/vnd.ms-powerpoint",
-                "application/pdf",
-                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-                "application/x-hwp",
-            };
+    private static final String MIME_NAME = "[a-zA-Z0-9][a-zA-Z0-9!#$&^_.+-]*";
+    private static final Pattern MIME_TYPE =
+            Pattern.compile("[ \t]*(" + MIME_NAME + "/" + MIME_NAME + ")[ \t]*");
+    private static final int MAX_MIME_TYPE_LENGTH = 127;
 
     /** Where we store received files */
     static final String DEFAULT_STORE_SUBDIR = "/bluetooth";
@@ -187,19 +168,28 @@ public class Constants {
         }
     }
 
-    static boolean mimeTypeMatches(String mimeType, String[] matchAgainst) {
-        for (String matchType : matchAgainst) {
-            if (mimeTypeMatches(mimeType, matchType)) {
-                return true;
+    static String resolveInboundMimeType(
+            String name, String header, Function<String, String> extensionLookup) {
+        int dot = name.lastIndexOf('.');
+        if (dot >= 0 && dot < name.length() - 1) {
+            String extension = name.substring(dot + 1).toLowerCase(Locale.ROOT);
+            String type = extensionLookup.apply(extension);
+            if (type != null) {
+                return type.toLowerCase(Locale.ROOT);
             }
         }
-        return false;
-    }
 
-    private static boolean mimeTypeMatches(String mimeType, String matchAgainst) {
-        String matchRegex = matchAgainst.replaceAll("\\+", "\\\\+").replaceAll("\\*", ".*");
-        Pattern p = Pattern.compile(matchRegex, Pattern.CASE_INSENSITIVE);
-        return p.matcher(mimeType).matches();
+        if (header != null) {
+            int semicolon = header.indexOf(';');
+            Matcher match = MIME_TYPE.matcher(header);
+            if (semicolon >= 0) {
+                match.region(0, semicolon);
+            }
+            if (match.matches() && match.end(1) - match.start(1) <= MAX_MIME_TYPE_LENGTH) {
+                return match.group(1).toLowerCase(Locale.ROOT);
+            }
+        }
+        return "application/octet-stream";
     }
 
     static void logHeader(HeaderSet hs) {

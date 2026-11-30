@@ -42,7 +42,9 @@ import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.database.Cursor;
 import android.net.Uri;
+import android.os.Environment;
 import android.os.ParcelFileDescriptor;
+import android.provider.DocumentsContract;
 
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
@@ -59,6 +61,7 @@ import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.runner.RunWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.Mockito;
 import org.mockito.Spy;
@@ -214,6 +217,42 @@ public class BluetoothOppUtilityTest {
                                                         argument.getAction(), Intent.ACTION_VIEW)));
 
         verify(pfd).close();
+    }
+
+    @Test
+    public void openReceivedFile_apkOpensDownloads() throws Exception {
+        Uri record = CORRECT_FORMAT_BUT_INVALID_FILE_URI;
+        Uri file = Uri.parse("content://media/external/downloads/42");
+        Context context = spy(new ContextWrapper(mContext));
+        doReturn(mCursor)
+                .when(mCallProxy)
+                .contentResolverQuery(any(), eq(record), any(), eq(null), eq(null), eq(null));
+        doReturn(true).when(mCursor).moveToFirst();
+        doReturn(file.toString()).when(mCursor).getString(0);
+        doReturn(mock(ParcelFileDescriptor.class))
+                .when(mCallProxy)
+                .contentResolverOpenFileDescriptor(any(), eq(file), eq("r"));
+        doNothing().when(context).startActivity(any());
+
+        BluetoothOppUtility.openReceivedFile(
+                context,
+                "app.apk",
+                "APPLICATION/VND.ANDROID.PACKAGE-ARCHIVE ; version=1",
+                0L,
+                record);
+
+        ArgumentCaptor<Intent> launched = ArgumentCaptor.forClass(Intent.class);
+        verify(context).startActivity(launched.capture());
+        Intent intent = launched.getValue();
+        assertThat(intent.getAction()).isEqualTo(Intent.ACTION_VIEW);
+        assertThat(intent.getData())
+                .isEqualTo(
+                        DocumentsContract.buildDocumentUri(
+                                "com.android.externalstorage.documents",
+                                "primary:" + Environment.DIRECTORY_DOWNLOADS));
+        assertThat(intent.getType()).isEqualTo(DocumentsContract.Document.MIME_TYPE_DIR);
+        assertThat(intent.getFlags()).isEqualTo(Intent.FLAG_ACTIVITY_NEW_TASK);
+        assertThat(intent.getComponent()).isNull();
     }
 
     @Test

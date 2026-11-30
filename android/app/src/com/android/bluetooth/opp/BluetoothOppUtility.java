@@ -50,6 +50,7 @@ import android.net.Uri;
 import android.os.Environment;
 import android.os.ParcelFileDescriptor;
 import android.os.SystemProperties;
+import android.provider.DocumentsContract;
 import android.util.EventLog;
 import android.util.Log;
 
@@ -217,10 +218,26 @@ public class BluetoothOppUtility {
             return;
         }
 
+        String normalizedType = Intent.normalizeMimeType(mimetype);
+        if ("application/vnd.android.package-archive".equals(normalizedType.trim())) {
+            Uri downloads =
+                    DocumentsContract.buildDocumentUri(
+                            "com.android.externalstorage.documents",
+                            "primary:" + Environment.DIRECTORY_DOWNLOADS);
+            Intent openDownloads = new Intent(Intent.ACTION_VIEW);
+            openDownloads.setDataAndType(downloads, DocumentsContract.Document.MIME_TYPE_DIR);
+            openDownloads.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            try {
+                context.startActivity(openDownloads);
+                return;
+            } catch (ActivityNotFoundException | SecurityException e) {
+                Log.w(TAG, "Could not open Downloads", e);
+            }
+        }
+
         if (isRecognizedFileType(context, path, mimetype)) {
             Intent activityIntent = new Intent(Intent.ACTION_VIEW);
-            activityIntent.setDataAndType(
-                    path.normalizeScheme(), Intent.normalizeMimeType(mimetype));
+            activityIntent.setDataAndType(path.normalizeScheme(), normalizedType);
             activityIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             activityIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
 
