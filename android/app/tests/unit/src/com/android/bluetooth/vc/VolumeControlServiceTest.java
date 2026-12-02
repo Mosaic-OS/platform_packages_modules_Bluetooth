@@ -495,7 +495,7 @@ public class VolumeControlServiceTest {
         expect.that(mService.getGroupVolume(GROUP_ID)).isEqualTo(VOLUME_CONTROL_UNKNOWN_VOLUME);
     }
 
-    int getLeAudioVolume(int index, int minIndex, int maxIndex, int streamType) {
+    private static int getLeAudioVolume(int index, int maxIndex) {
         // Note: This has to be the same as mBtHelper.setLeAudioVolume()
         return (int) Math.round((double) index * BT_LE_AUDIO_MAX_VOL / maxIndex);
     }
@@ -510,12 +510,12 @@ public class VolumeControlServiceTest {
         stackEvent.valueBool1 = false; // isMuted
         stackEvent.valueBool2 = true; // isAutonomous
 
-        IntStream.range(minIdx, maxIdx)
+        IntStream.rangeClosed(minIdx, maxIdx)
                 .forEach(
                         idx -> {
                             // Given the reference volume index, set the LeAudio Volume
                             stackEvent.valueInt2 =
-                                    getLeAudioVolume(idx, minIdx, maxIdx, streamType);
+                                    getLeAudioVolume(idx, maxIdx);
                             mService.messageFromNative(stackEvent);
 
                             // Verify that setting LeAudio Volume, sets the original volume index to
@@ -540,7 +540,7 @@ public class VolumeControlServiceTest {
     @Test
     public void incomingAutonomousMuteUnmute_isApplied() {
         int streamType = AudioManager.STREAM_MUSIC;
-        int streamVol = getLeAudioVolume(19, MEDIA_MIN_VOL, MEDIA_MAX_VOL, streamType);
+        int streamVol = getLeAudioVolume(19, MEDIA_MAX_VOL);
 
         doReturn(false).when(mAudioManager).isStreamMute(eq(AudioManager.STREAM_MUSIC));
 

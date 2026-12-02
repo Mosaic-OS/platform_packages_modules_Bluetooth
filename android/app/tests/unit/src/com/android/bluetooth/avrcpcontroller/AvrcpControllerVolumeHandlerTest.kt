@@ -25,6 +25,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.android.bluetooth.TestLooper
 import com.android.bluetooth.TestUtils.getTestDevice
 import com.android.bluetooth.TestUtils.mockGetSystemService
+import com.android.bluetooth.audio_util.VolumeScaling
 import com.android.bluetooth.btservice.AdapterService
 import com.android.bluetooth.flags.Flags
 import com.android.bluetooth.mockGetSystemService
@@ -206,6 +207,20 @@ class AvrcpControllerVolumeHandlerTest {
     }
 
     // Volume changed events
+
+    @Test
+    @EnableFlags(Flags.FLAG_AVRCP_CONTROLLER_ABS_VOL_CHANGED_NOTIFICATION)
+    fun rangeChangeRefreshesCachedStreamVolume() {
+        makeVolumeHandler(isVolumeFixed = false, isAutomotive = false)
+        doReturn(25).whenever(audioManager).getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+        doReturn(6).whenever(audioManager).getStreamVolume(AudioManager.STREAM_MUSIC)
+
+        volumeHandler.onIntentReceived(Intent(VolumeScaling.ACTION_MAX_CHANGED))
+
+        assertThat(volumeHandler.absoluteVolume).isEqualTo(30)
+        sendVolumeChangedEvent(6)
+        verify(callback, never()).onAbsoluteVolumeChanged(any<Int>())
+    }
 
     /** Loud devices should not trigger the callback after a volume changed event */
     @Test

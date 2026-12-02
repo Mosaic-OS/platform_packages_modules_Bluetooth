@@ -36,6 +36,7 @@ import androidx.datastore.core.DataStoreFactory
 import androidx.datastore.core.Serializer
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import com.android.bluetooth.BluetoothEventLogger
+import com.android.bluetooth.audio_util.VolumeScaling
 import com.android.bluetooth.btservice.AdapterService
 import com.android.bluetooth.storage.ActiveAudioPolicy.Type as ActiveAudioPolicy
 import com.android.bluetooth.storage.MediaProfile.Type as MediaProfile
@@ -660,31 +661,55 @@ constructor(
             builder.putDevices(device.address, deviceBuilder.build()).build()
         }
 
-    fun getAvrcpVolume(device: BluetoothDevice, defaultValue: Int): Int {
-        val avrcpSettings = currentStorage.devicesMap[device.address]?.avrcpSettings
-        return if (avrcpSettings?.hasVolume() == true) {
-            avrcpSettings.volume
-        } else {
-            defaultValue
+    fun migrateAvrcpVolumeMax(defaultMax: Int) {
+        if (defaultMax <= 0) return
+        runBlocking {
+            dataStore.updateData { storage ->
+                val builder = storage.toBuilder()
+                for ((address, device) in storage.devicesMap) {
+                    val settings = device.avrcpSettings
+                    if (settings.hasVolume() && !settings.hasVolumeMax()) {
+                        val tagged = settings.toBuilder().setVolumeMax(defaultMax)
+                        val updated = device.toBuilder().setAvrcpSettings(tagged).build()
+                        builder.putDevices(address, updated)
+                    }
+                }
+                builder.build()
+            }
         }
     }
 
-    fun setAvrcpVolume(device: BluetoothDevice, newVolume: Int) =
+    fun getAvrcpVolume(device: BluetoothDevice, defaultValue: Int, max: Int): Int {
+        val settings = currentStorage.devicesMap[device.address]?.avrcpSettings
+        if (settings == null || !settings.hasVolume()) return defaultValue
+        val storedMax = if (settings.hasVolumeMax()) settings.volumeMax else max
+        return VolumeScaling.scaleDown(settings.volume, storedMax, max)
+    }
+
+    fun setAvrcpVolume(device: BluetoothDevice, newVolume: Int, max: Int) {
+        if (max <= 0) return
+        val volume = newVolume.coerceIn(0, max)
         dataStore.blockingUpdateData { storage ->
             val builder = storage.toBuilder()
             val deviceBuilder = builder.getExistingOrNewDeviceBuilder(device)
             val settingsBuilder = deviceBuilder.avrcpSettings.toBuilder()
 
-            if (settingsBuilder.hasVolume() && settingsBuilder.volume == newVolume) {
+            if (
+                settingsBuilder.hasVolume() &&
+                    settingsBuilder.volume == volume &&
+                    settingsBuilder.volumeMax == max
+            ) {
                 return@blockingUpdateData storage
             }
 
-            logEvent(device, "Storing AVRCP Volume = $newVolume")
-            settingsBuilder.volume = newVolume
+            logEvent(device, "Storing AVRCP Volume = $volume/$max")
+            settingsBuilder.volume = volume
+            settingsBuilder.volumeMax = max
 
             deviceBuilder.setAvrcpSettings(settingsBuilder.build())
             builder.putDevices(device.address, deviceBuilder.build()).build()
         }
+    }
 
     fun getLeAudioCodecPreferences(
         devices: List<BluetoothDevice>

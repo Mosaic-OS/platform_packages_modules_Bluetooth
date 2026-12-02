@@ -138,7 +138,7 @@ public class AvrcpTargetServiceTest {
         doReturn(true).when(mUserManager).isUserUnlocked();
 
         AvrcpVolumeManager volumeManager =
-                new AvrcpVolumeManager(mAdapterService, mStorage, mNativeInterface);
+                new AvrcpVolumeManager(mAdapterService, mStorage, mNativeInterface, 25, -1);
         mService =
                 new AvrcpTargetService(
                         mAdapterService,

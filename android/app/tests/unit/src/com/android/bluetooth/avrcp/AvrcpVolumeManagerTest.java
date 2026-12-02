@@ -24,20 +24,18 @@ import static com.google.common.truth.Truth.assertThat;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
-import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.verify;
 
 import android.bluetooth.BluetoothDevice;
-import android.content.Context;
-import android.content.res.Resources;
+import android.media.AudioDeviceVolumeManager;
 import android.media.AudioManager;
+import android.media.VolumeInfo;
 
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.filters.SmallTest;
-import androidx.test.platform.app.InstrumentationRegistry;
 
 import com.android.bluetooth.btservice.AdapterService;
 import com.android.bluetooth.storage.BluetoothStorageManager;
@@ -46,7 +44,6 @@ import com.android.tests.bluetooth.MockitoRule;
 import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
-import org.junit.rules.TestName;
 import org.junit.runner.RunWith;
 import org.mockito.Mock;
 
@@ -55,13 +52,12 @@ import org.mockito.Mock;
 @RunWith(AndroidJUnit4.class)
 public class AvrcpVolumeManagerTest {
     @Rule public final MockitoRule mMockitoRule = new MockitoRule();
-    @Rule public final TestName testName = new TestName();
 
-    @Mock private Resources mResources;
     @Mock private BluetoothStorageManager mStorage;
     @Mock private AvrcpNativeInterface mNativeInterface;
     @Mock private AdapterService mAdapterService;
     @Mock private AudioManager mAudioManager;
+    @Mock private AudioDeviceVolumeManager mDeviceVolumes;
 
     private static final int TEST_DEVICE_MAX_VOLUME = 25;
 
@@ -74,27 +70,53 @@ public class AvrcpVolumeManagerTest {
         doReturn(TEST_DEVICE_MAX_VOLUME)
                 .when(mAudioManager)
                 .getStreamMaxVolume(AudioManager.STREAM_MUSIC);
-        Context ctx = InstrumentationRegistry.getInstrumentation().getContext();
-        doReturn(mResources).when(mAdapterService).getResources();
-        doReturn(8).when(mResources).getInteger(anyInt());
-        doReturn(
-                        ctx.getSharedPreferences(
-                                testName.getMethodName() + "TmpPref", Context.MODE_PRIVATE))
-                .when(mAdapterService)
-                .getSharedPreferences(anyString(), anyInt());
+        mockGetSystemService(mAdapterService, AudioDeviceVolumeManager.class, mDeviceVolumes);
         mockGetSystemService(mAdapterService, AudioManager.class, mAudioManager);
-        mAvrcpVolumeManager = new AvrcpVolumeManager(mAdapterService, mStorage, mNativeInterface);
+        mAvrcpVolumeManager = new AvrcpVolumeManager(
+                mAdapterService, mStorage, mNativeInterface, TEST_DEVICE_MAX_VOLUME, -1);
+    }
+
+    private void setLiveVolume(int index, int max) {
+        doReturn(max).when(mAudioManager).getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+        VolumeInfo volume = new VolumeInfo.Builder(AudioManager.STREAM_MUSIC)
+                .setVolumeIndex(index).setMinVolumeIndex(0).setMaxVolumeIndex(max).build();
+        doReturn(volume).when(mDeviceVolumes).getDeviceVolume(any(), any());
     }
 
     @Test
-    public void avrcpVolumeConversion() {
-        assertThat(mAvrcpVolumeManager.avrcpToSystemVolume(0)).isEqualTo(0);
-        assertThat(mAvrcpVolumeManager.avrcpToSystemVolume(AVRCP_MAX_VOL))
-                .isEqualTo(TEST_DEVICE_MAX_VOLUME);
+    public void usesCurrentRangeBeforeBroadcastAndBoundsQueuedIndex() {
+        setLiveVolume(81, 100);
+        mAvrcpVolumeManager.sendVolumeChanged(mDevice, 81);
+        verify(mNativeInterface).sendVolumeChanged(mDevice, 103);
+        setLiveVolume(20, 25);
+        mAvrcpVolumeManager.sendVolumeChanged(mDevice, 81);
+        verify(mNativeInterface).sendVolumeChanged(mDevice, 102);
+        mAvrcpVolumeManager.sendVolumeChanged(mDevice, -1);
+        verify(mNativeInterface).sendVolumeChanged(mDevice, 0);
+    }
 
-        assertThat(mAvrcpVolumeManager.systemToAvrcpVolume(0)).isEqualTo(0);
-        assertThat(mAvrcpVolumeManager.systemToAvrcpVolume(TEST_DEVICE_MAX_VOLUME))
-                .isEqualTo(AVRCP_MAX_VOL);
+    @Test
+    public void newDeviceAndSafeVolumeUseCurrentRange() {
+        setLiveVolume(100, 100);
+        doReturn(50).when(mStorage).getAvrcpVolume(mDevice, 50, 100);
+        assertThat(mAvrcpVolumeManager.getRememberedVolume(mDevice)).isEqualTo(50);
+        AvrcpVolumeManager capped =
+                new AvrcpVolumeManager(mAdapterService, mStorage, mNativeInterface, 25, 8);
+        assertThat(capped.getRememberedVolume(mDevice)).isEqualTo(32);
+        doReturn(BluetoothDevice.BOND_BONDED).when(mAdapterService).getBondState(mDevice);
+        capped.sendVolumeChanged(mDevice, 100);
+        verify(mStorage).setAvrcpVolume(mDevice, 32, 100);
+        capped.cleanup();
+    }
+
+    @Test
+    public void safeVolumeCapRoundsDownBetweenSteps() {
+        doReturn(99).when(mAudioManager).getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+        doReturn(99).when(mStorage).getAvrcpVolume(mDevice, 49, 99);
+        AvrcpVolumeManager capped =
+                new AvrcpVolumeManager(mAdapterService, mStorage, mNativeInterface, 25, 8);
+        assertThat(capped.getRememberedVolume(mDevice)).isEqualTo(31);
+        capped.cleanup();
     }
 
     @Test
@@ -107,6 +129,7 @@ public class AvrcpVolumeManagerTest {
 
     @Test
     public void sendVolumeChanged() {
+        setLiveVolume(TEST_DEVICE_MAX_VOLUME, TEST_DEVICE_MAX_VOLUME);
         mAvrcpVolumeManager.sendVolumeChanged(mDevice, TEST_DEVICE_MAX_VOLUME);
         verify(mNativeInterface).sendVolumeChanged(mDevice, AVRCP_MAX_VOL);
     }

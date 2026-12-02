@@ -51,6 +51,7 @@ import android.util.Log;
 import com.android.bluetooth.BluetoothStatsLog;
 import com.android.bluetooth.Util;
 import com.android.bluetooth.Utils;
+import com.android.bluetooth.audio_util.VolumeScaling;
 import com.android.bluetooth.btservice.AdapterService;
 import com.android.bluetooth.btservice.InteropUtil;
 import com.android.bluetooth.flags.Flags;
@@ -1188,20 +1189,6 @@ class HeadsetStateMachine extends StateMachine {
          */
         abstract void processAudioEvent(int state, int reason);
 
-        void processIntentScoVolume(Intent intent, BluetoothDevice device) {
-            int volumeValue = intent.getIntExtra(AudioManager.EXTRA_VOLUME_STREAM_VALUE, 0);
-            stateLogD(
-                    "processIntentScoVolume: mSpeakerVolume="
-                            + mSpeakerVolume
-                            + ", volumeValue="
-                            + volumeValue);
-            if (mSpeakerVolume != volumeValue) {
-                mSpeakerVolume = volumeValue;
-                mNativeInterface.setVolume(
-                        device, HeadsetHalConstants.VOLUME_TYPE_SPK, mSpeakerVolume);
-            }
-        }
-
         void processScoVolume(int volumeValue, BluetoothDevice device) {
             stateLogD(
                     "processScoVolume: mSpeakerVolume="
@@ -1597,7 +1584,9 @@ class HeadsetStateMachine extends StateMachine {
                     }
                 }
                 case INTENT_SCO_VOLUME_CHANGED ->
-                        processIntentScoVolume((Intent) message.obj, mDevice);
+                        processScoVolume(VolumeScaling.current(mSystemInterface.getAudioManager(),
+                                mSystemInterface.getAudioDeviceVolumeManager(),
+                                HeadsetService.callVolumeStream(), VolumeScaling.HFP_MAX_GAIN), mDevice);
                 case SCO_VOLUME_CHANGED -> processScoVolume(message.arg1, mDevice);
                 case MICROPHONE_VOL_MUTE_CHANGED -> {
                     processMicrophoneVolume(mDevice);
@@ -1958,20 +1947,21 @@ class HeadsetStateMachine extends StateMachine {
             return;
         }
         if (volumeType == HeadsetHalConstants.VOLUME_TYPE_SPK) {
+            volume = Math.max(0, Math.min(volume, VolumeScaling.HFP_MAX_GAIN));
             mSpeakerVolume = volume;
             boolean showVolume = SystemProperties.getBoolean(HFP_VOLUME_CONTROL_ENABLED, true);
             int flag = showVolume && (mCurrentState == mAudioOn) ? AudioManager.FLAG_SHOW_UI : 0;
             flag |= FLAG_ABSOLUTE_VOLUME;
-            int volStream =
-                    android.media.audio.Flags.deprecateStreamBtSco()
-                            ? AudioManager.STREAM_VOICE_CALL
-                            : AudioManager.STREAM_BLUETOOTH_SCO;
+            int volStream = HeadsetService.callVolumeStream();
+            volume = VolumeScaling.scale(volume, VolumeScaling.HFP_MAX_GAIN,
+                    mSystemInterface.getAudioManager().getStreamMaxVolume(volStream));
             int currentVol = mSystemInterface.getAudioManager().getStreamVolume(volStream);
             if (volume != currentVol) {
                 log("Setting stream volume " + volume);
                 mSystemInterface.getAudioManager().setStreamVolume(volStream, volume, flag);
             }
         } else if (volumeType == HeadsetHalConstants.VOLUME_TYPE_MIC) {
+            volume = Math.max(0, Math.min(volume, VolumeScaling.HFP_MAX_GAIN));
             if (Flags.microphoneMuteGainRetain()) {
                 if (volume != MIC_MUTE) {
                     mMicVolume = volume;

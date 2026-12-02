@@ -50,6 +50,7 @@ import com.android.bluetooth.audio_util.Metadata;
 import com.android.bluetooth.audio_util.PlayStatus;
 import com.android.bluetooth.audio_util.PlayerInfo;
 import com.android.bluetooth.audio_util.PlayerSettingsManager;
+import com.android.bluetooth.audio_util.VolumeScaling;
 import com.android.bluetooth.btservice.AdapterService;
 import com.android.bluetooth.profile.ProfileService;
 import com.android.bluetooth.storage.BluetoothStorageManager;
@@ -173,6 +174,7 @@ public class AvrcpTargetService extends ProfileService {
         IntentFilter filter = new IntentFilter();
         filter.setPriority(IntentFilter.SYSTEM_HIGH_PRIORITY);
         filter.addAction(AudioManager.ACTION_VOLUME_CHANGED);
+        filter.addAction(VolumeScaling.ACTION_MAX_CHANGED);
         registerReceiver(mReceiver, filter);
     }
 
@@ -219,18 +221,20 @@ public class AvrcpTargetService extends ProfileService {
         @Override
         public void onReceive(Context context, Intent intent) {
             String action = intent.getAction();
-            if (!action.equals(AudioManager.ACTION_VOLUME_CHANGED)) {
+            if (VolumeScaling.ACTION_MAX_CHANGED.equals(action)) {
+                mVolumeManager.onRangeChanged();
+                return;
+            }
+            if (!AudioManager.ACTION_VOLUME_CHANGED.equals(action)) {
                 return;
             }
             int streamType = intent.getIntExtra(AudioManager.EXTRA_VOLUME_STREAM_TYPE, -1);
             if (streamType != AudioManager.STREAM_MUSIC) {
                 return;
             }
-            int volume = intent.getIntExtra(AudioManager.EXTRA_VOLUME_STREAM_VALUE, 0);
             BluetoothDevice activeDevice = getA2dpActiveDevice();
             if (activeDevice != null && !mVolumeManager.getAbsoluteVolumeSupported(activeDevice)) {
-                Log.d(TAG, "stream volume change to " + volume + " " + activeDevice);
-                mVolumeManager.storeVolumeForDevice(activeDevice, volume);
+                mVolumeManager.storeCurrentVolume(activeDevice);
             }
         }
     }
@@ -298,7 +302,7 @@ public class AvrcpTargetService extends ProfileService {
     public int getRememberedVolumeForDevice(BluetoothDevice device) {
         if (device == null) return -1;
 
-        return mVolumeManager.getVolume(device, mVolumeManager.getNewDeviceVolume());
+        return mVolumeManager.getRememberedVolume(device);
     }
 
     /**

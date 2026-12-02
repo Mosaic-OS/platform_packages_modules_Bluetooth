@@ -48,6 +48,7 @@ import android.util.Log;
 
 import com.android.bluetooth.Util;
 import com.android.bluetooth.Utils;
+import com.android.bluetooth.audio_util.VolumeScaling;
 import com.android.bluetooth.btservice.AdapterService;
 import com.android.bluetooth.flags.Flags;
 import com.android.bluetooth.profile.ConnectableProfile;
@@ -419,7 +420,7 @@ public class VolumeControlService extends ConnectableProfile {
                 TAG,
                 "setDeviceVolume: " + device + ", volume: " + volume + ", isGroupOp: " + isGroupOp);
 
-        if (volume < 0) {
+        if (volume < 0 || volume > LE_AUDIO_MAX_VOL) {
             Log.w(TAG, "Tried to set invalid volume " + volume + ". Ignored.");
             return;
         }
@@ -477,7 +478,7 @@ public class VolumeControlService extends ConnectableProfile {
             return;
         }
 
-        if (volume < 0) {
+        if (volume < 0 || volume > LE_AUDIO_MAX_VOL) {
             Log.w(TAG, "Tried to set invalid volume " + volume + ". Ignored.");
             return;
         }
@@ -783,7 +784,7 @@ public class VolumeControlService extends ConnectableProfile {
                         + (", mute: " + mute)
                         + (", showInUI: " + showInUI));
 
-        if (volume < 0) {
+        if (volume < 0 || volume > LE_AUDIO_MAX_VOL) {
             Log.w(TAG, "Tried to update invalid volume " + volume + ". Ignored.");
             return;
         }
@@ -912,6 +913,8 @@ public class VolumeControlService extends ConnectableProfile {
             return;
         }
 
+        if (volume < 0 || volume > LE_AUDIO_MAX_VOL) return;
+
         if (isAutonomous && device != null) {
             Log.i(
                     TAG,
@@ -1019,9 +1022,7 @@ public class VolumeControlService extends ConnectableProfile {
     int getAudioDeviceVolume(int streamType, int bleVolume) {
         int deviceMaxVolume = mAudioManager.getStreamMaxVolume(streamType);
 
-        // TODO: Investigate what happens in classic BT when BT volume is changed to zero.
-        double deviceVolume = (double) (bleVolume * deviceMaxVolume) / LE_AUDIO_MAX_VOL;
-        return (int) Math.round(deviceVolume);
+        return VolumeScaling.scale(bleVolume, LE_AUDIO_MAX_VOL, deviceMaxVolume);
     }
 
     int getCurrentStreamType() {

@@ -136,6 +136,7 @@ message HfpClientSettings {
 
 message AvrcpSettings {
   optional int32 volume = 1;
+  optional int32 volume_max = 2;
 }
 
 message MediaProfile {

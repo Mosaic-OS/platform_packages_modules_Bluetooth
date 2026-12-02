@@ -92,6 +92,26 @@ public class HeadsetClientServiceTest {
     }
 
     @Test
+    public void volumeMappingFollowsCurrentCallRange() {
+        int stream = AudioManager.STREAM_VOICE_CALL;
+        doReturn(5).when(mMockAudioManager).getStreamMaxVolume(stream);
+        doReturn(1).when(mMockAudioManager).getStreamMinVolume(stream);
+        HeadsetClientService service = new HeadsetClientService(mAdapterService, mNativeInterface);
+        try {
+            assertThat(service.hfToAmVol(8)).isEqualTo(3);
+            assertThat(service.amToHfVol(3)).isEqualTo(8);
+
+            doReturn(100).when(mMockAudioManager).getStreamMaxVolume(stream);
+            doReturn(0).when(mMockAudioManager).getStreamMinVolume(stream);
+            assertThat(service.hfToAmVol(8)).isEqualTo(50);
+            assertThat(service.amToHfVol(50)).isEqualTo(8);
+            assertThat(service.hfToAmVol(1)).isEqualTo(0);
+        } finally {
+            service.cleanup();
+        }
+    }
+
+    @Test
     public void testInitialize() throws Exception {
         startService();
     }
