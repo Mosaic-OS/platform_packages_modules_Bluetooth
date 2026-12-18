@@ -28,6 +28,7 @@ import android.sysprop.bluetooth.AvrcpController
 import android.sysprop.bluetooth.AvrcpController.GetVolumeStrategy_values as Strategy
 import android.util.Log
 import androidx.annotation.VisibleForTesting
+import com.android.bluetooth.audio_util.VolumeScaling
 import com.android.bluetooth.util.registerReceiver
 import kotlin.math.roundToInt
 
@@ -99,6 +100,7 @@ class AvrcpControllerVolumeHandler(
             context.registerReceiver(
                 handler,
                 AudioManager.ACTION_VOLUME_CHANGED,
+                VolumeScaling.ACTION_MAX_CHANGED,
                 priority = IntentFilter.SYSTEM_HIGH_PRIORITY,
             ) { _, intent ->
                 onIntentReceived(intent)
@@ -253,6 +255,10 @@ class AvrcpControllerVolumeHandler(
      */
     @VisibleForTesting
     fun onIntentReceived(intent: Intent) {
+        if (intent.action == VolumeScaling.ACTION_MAX_CHANGED) {
+            cachedStreamVolume = getStreamVolume()
+            return
+        }
         if (intent.action != AudioManager.ACTION_VOLUME_CHANGED) {
             return
         }

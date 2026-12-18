@@ -33,6 +33,7 @@ import static com.google.common.truth.Truth.assertThat;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assume.assumeTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
@@ -75,6 +76,7 @@ import androidx.test.platform.app.InstrumentationRegistry;
 import com.android.bluetooth.TestUtils;
 import com.android.bluetooth.a2dp.A2dpService;
 import com.android.bluetooth.btservice.ActiveDeviceManager;
+import com.android.bluetooth.audio_util.VolumeTestUtils;
 import com.android.bluetooth.btservice.RemoteDevices;
 import com.android.bluetooth.btservice.SilenceDeviceManager;
 import com.android.bluetooth.flags.Flags;
@@ -1553,7 +1555,8 @@ public class HeadsetServiceTest extends BaseRealStorageManagerTest {
         android.media.audio.Flags.FLAG_DEPRECATE_STREAM_BT_SCO
     })
     public void testVolumeChange_sendsMessageToStateMachine() {
-        int volumeIndex = 7; // sample value used for testing volume change
+        int volumeIndex = 49;
+        doReturn(100).when(mAudioManager).getStreamMaxVolume(anyInt());
         doReturn(CONNECTION_POLICY_UNKNOWN)
                 .when(mAdapterService)
                 .getProfileConnectionPolicy(
@@ -1580,6 +1583,7 @@ public class HeadsetServiceTest extends BaseRealStorageManagerTest {
                         mCurrentDevice.getAddress());
         VolumeInfo volumeInfo =
                 new VolumeInfo.Builder(AudioManager.STREAM_VOICE_CALL)
+                        .setMaxVolumeIndex(100)
                         .setVolumeIndex(volumeIndex)
                         .build();
         ArgumentCaptor<AudioDeviceVolumeManager.OnAudioDeviceVolumeChangedListener> callback =
@@ -1590,7 +1594,17 @@ public class HeadsetServiceTest extends BaseRealStorageManagerTest {
 
         callback.getValue().onAudioDeviceVolumeChanged(attributes, volumeInfo);
         verify(mStateMachines.get(mCurrentDevice))
-                .sendMessage(eq(HeadsetStateMachine.SCO_VOLUME_CHANGED), eq(volumeIndex));
+                .sendMessage(eq(HeadsetStateMachine.SCO_VOLUME_CHANGED), eq(7));
+
+        doReturn(25).when(mAudioManager).getStreamMaxVolume(AudioManager.STREAM_VOICE_CALL);
+        doReturn(10).when(mAudioManager).getStreamVolume(AudioManager.STREAM_VOICE_CALL);
+        VolumeTestUtils.mockRoutedVolume(mAudioManager, mAudioDeviceVolumeManager);
+        mHeadsetService.onVolumeRangeChanged();
+        verify(mStateMachines.get(mCurrentDevice))
+                .sendMessage(HeadsetStateMachine.SCO_VOLUME_CHANGED, 6);
+        verify(mAudioDeviceVolumeManager).setDeviceAbsoluteMultiVolumeBehavior(
+                any(), argThat(volumes -> volumes.get(0).getMaxVolumeIndex() == 25),
+                any(), eq(callback.getValue()));
     }
 
     @Test
@@ -1598,7 +1612,8 @@ public class HeadsetServiceTest extends BaseRealStorageManagerTest {
         android.media.audio.Flags.FLAG_UNIFY_ABSOLUTE_VOLUME_MANAGEMENT,
     })
     public void testVolumeChangeAssistant_sendsMessageToStateMachine() {
-        int volumeIndex = 7; // sample value used for testing volume change
+        int volumeIndex = 49;
+        doReturn(100).when(mAudioManager).getStreamMaxVolume(anyInt());
         doReturn(CONNECTION_POLICY_UNKNOWN)
                 .when(mAdapterService)
                 .getProfileConnectionPolicy(
@@ -1622,6 +1637,7 @@ public class HeadsetServiceTest extends BaseRealStorageManagerTest {
                         mCurrentDevice.getAddress());
         VolumeInfo volumeInfo =
                 new VolumeInfo.Builder(AudioManager.STREAM_ASSISTANT)
+                        .setMaxVolumeIndex(100)
                         .setVolumeIndex(volumeIndex)
                         .build();
         ArgumentCaptor<AudioDeviceVolumeManager.OnAudioDeviceVolumeChangedListener> callback =
@@ -1632,7 +1648,7 @@ public class HeadsetServiceTest extends BaseRealStorageManagerTest {
 
         callback.getValue().onAudioDeviceVolumeChanged(attributes, volumeInfo);
         verify(mStateMachines.get(mCurrentDevice))
-                .sendMessage(eq(HeadsetStateMachine.SCO_VOLUME_CHANGED), eq(volumeIndex));
+                .sendMessage(eq(HeadsetStateMachine.SCO_VOLUME_CHANGED), eq(7));
     }
 
     @Test

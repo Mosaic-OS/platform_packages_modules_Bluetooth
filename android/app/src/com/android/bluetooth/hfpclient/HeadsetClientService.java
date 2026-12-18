@@ -81,8 +81,6 @@ public class HeadsetClientService extends ConnectableProfile {
     private final AudioManager mAudioManager;
     private final HeadsetClientNativeInterface mNativeInterface;
     private final BatteryManager mBatteryManager;
-    private final int mMaxAmVcVol;
-    private final int mMinAmVcVol;
 
     private int mLastBatteryLevel = -1;
 
@@ -110,8 +108,6 @@ public class HeadsetClientService extends ConnectableProfile {
         }
 
         mAudioManager = requireNonNull(obtainSystemService(AudioManager.class));
-        mMaxAmVcVol = mAudioManager.getStreamMaxVolume(AudioManager.STREAM_VOICE_CALL);
-        mMinAmVcVol = mAudioManager.getStreamMinVolume(AudioManager.STREAM_VOICE_CALL);
 
         mNativeInterface =
                 requireNonNullElseGet(
@@ -764,23 +760,27 @@ public class HeadsetClientService extends ConnectableProfile {
             };
 
     int hfToAmVol(int hfVol) {
-        int amRange = mMaxAmVcVol - mMinAmVcVol;
+        int max = mAudioManager.getStreamMaxVolume(AudioManager.STREAM_VOICE_CALL);
+        int min = mAudioManager.getStreamMinVolume(AudioManager.STREAM_VOICE_CALL);
+        int amRange = max - min;
         int hfRange = MAX_HFP_SCO_VOICE_CALL_VOLUME - MIN_HFP_SCO_VOICE_CALL_VOLUME;
         int amVol =
                 (int)
                                 Math.round(
                                         (hfVol - MIN_HFP_SCO_VOICE_CALL_VOLUME)
                                                 * ((double) amRange / hfRange))
-                        + mMinAmVcVol;
+                        + min;
         Log.d(TAG, "HF -> AM " + hfVol + " " + amVol);
         return amVol;
     }
 
     int amToHfVol(int amVol) {
-        int amRange = (mMaxAmVcVol > mMinAmVcVol) ? (mMaxAmVcVol - mMinAmVcVol) : 1;
+        int max = mAudioManager.getStreamMaxVolume(AudioManager.STREAM_VOICE_CALL);
+        int min = mAudioManager.getStreamMinVolume(AudioManager.STREAM_VOICE_CALL);
+        int amRange = (max > min) ? (max - min) : 1;
         int hfRange = MAX_HFP_SCO_VOICE_CALL_VOLUME - MIN_HFP_SCO_VOICE_CALL_VOLUME;
         int hfVol =
-                (int) Math.round((amVol - mMinAmVcVol) * ((double) hfRange / amRange))
+                (int) Math.round((amVol - min) * ((double) hfRange / amRange))
                         + MIN_HFP_SCO_VOICE_CALL_VOLUME;
         Log.d(TAG, "AM -> HF " + amVol + " " + hfVol);
         return hfVol;

@@ -23,6 +23,7 @@ import android.sysprop.bluetooth.AvrcpController
 import android.sysprop.bluetooth.AvrcpController.GetVolumeStrategy_values as Strategy
 import com.android.bluetooth.TestLooper
 import com.android.bluetooth.TestUtils.getTestDevice
+import com.android.bluetooth.audio_util.VolumeScaling
 import com.android.bluetooth.btservice.AdapterService
 import com.android.bluetooth.mockGetSystemService
 import com.android.dx.mockito.inline.extended.ExtendedMockito
@@ -188,6 +189,19 @@ class AvrcpControllerVolumeHandlerTest {
     }
 
     // Volume changed events
+
+    @Test
+    fun rangeChangeRefreshesCachedStreamVolume() {
+        makeVolumeHandler("absolute")
+        doReturn(25).whenever(audioManager).getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+        doReturn(6).whenever(audioManager).getStreamVolume(AudioManager.STREAM_MUSIC)
+
+        volumeHandler.onIntentReceived(Intent(VolumeScaling.ACTION_MAX_CHANGED))
+
+        assertThat(volumeHandler.absoluteVolume).isEqualTo(30)
+        sendVolumeChangedEvent(6)
+        verify(callback, never()).onAbsoluteVolumeChanged(any<Int>())
+    }
 
     /** Relative volume devices should not trigger the callback after a volume changed event */
     @Test

@@ -403,11 +403,50 @@ class BluetoothStorageManagerTest(flags: FlagsWrapper) : BaseRealStorageManagerT
     fun avrcpVolume() =
         runTest(testDispatcher) {
             val defaultValue = 85
-            assertThat(storage.getAvrcpVolume(device1, defaultValue)).isEqualTo(defaultValue)
+            assertThat(storage.getAvrcpVolume(device1, defaultValue, 100)).isEqualTo(defaultValue)
 
             val newVolume = 100
-            storage.setAvrcpVolume(device1, newVolume)
-            assertThat(storage.getAvrcpVolume(device1, defaultValue)).isEqualTo(newVolume)
+            storage.setAvrcpVolume(device1, newVolume, 100)
+            assertThat(storage.getAvrcpVolume(device1, defaultValue, 100)).isEqualTo(newVolume)
+        }
+
+    @Test
+    fun savedAvrcpVolumeRetainsOriginalFractionAcrossRestart() =
+        runTest(testDispatcher) {
+            doReturn(setOf(device1, device2)).whenever(adapterService).bondedDevices
+            storage.setAvrcpVolume(device1, 81, 100)
+            storage.setAvrcpVolume(device2, 20, 25)
+            assertThat(storage.getAvrcpVolume(device1, -1, 25)).isEqualTo(20)
+            emulateBluetoothRestart()
+            storage.migrateAvrcpVolumeMax(25)
+            assertThat(storage.getAvrcpVolume(device1, -1, 100)).isEqualTo(81)
+            assertThat(storage.getAvrcpVolume(device2, -1, 100)).isEqualTo(80)
+        }
+
+    @Test
+    fun legacyAvrcpVolumeUsesBootMaximumOnFirstReadAfterUpgrade() =
+        runTest(testDispatcher) {
+            doReturn(setOf(device1, device2)).whenever(adapterService).bondedDevices
+            storage.setAvrcpVolume(device1, 20, 25)
+            storage.setAvrcpVolume(device2, 81, 100)
+            storage.cleanup()
+            val file = tempFolder.root.walkTopDown().single { it.name == "user_storage" }
+            val previous = UserStorage.parseFrom(file.readBytes())
+            val device = previous.getDevicesOrThrow(device1.address)
+            val untagged = device.avrcpSettings.toBuilder().clearVolumeMax()
+            val legacy = device.toBuilder().setAvrcpSettings(untagged).build()
+            val oldStorage = previous.toBuilder().putDevices(device1.address, legacy).build()
+            file.writeBytes(oldStorage.toByteArray())
+            storage = BluetoothStorageManager(adapterService, testDispatcher)
+            storage.migrateAvrcpVolumeMax(0)
+            assertThat(storage.getAvrcpVolume(device1, -1, 100)).isEqualTo(20)
+            assertThat(storage.getAvrcpVolume(device1, -1, 15)).isEqualTo(15)
+            storage.migrateAvrcpVolumeMax(25)
+            assertThat(storage.getAvrcpVolume(device1, -1, 100)).isEqualTo(80)
+            assertThat(storage.getAvrcpVolume(device2, -1, 100)).isEqualTo(81)
+            emulateBluetoothRestart()
+            storage.migrateAvrcpVolumeMax(50)
+            assertThat(storage.getAvrcpVolume(device1, -1, 25)).isEqualTo(20)
         }
 
     @Test

@@ -38,6 +38,7 @@ import androidx.datastore.core.DataStoreFactory
 import androidx.datastore.core.Serializer
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import com.android.bluetooth.BluetoothEventLogger
+import com.android.bluetooth.audio_util.VolumeScaling
 import com.android.bluetooth.beta.flags.Flags as BetaFlags
 import com.android.bluetooth.btservice.AdapterService
 import com.android.bluetooth.flags.Flags as BluetoothFlags
@@ -754,23 +755,47 @@ constructor(
         }
     }
 
-    fun getAvrcpVolume(device: BluetoothDevice, defaultValue: Int): Int {
-        val avrcpSettings = getDeviceProto(device)?.avrcpSettings
-        return if (avrcpSettings?.hasVolume() == true) {
-            avrcpSettings.volume
-        } else {
-            defaultValue
+    fun migrateAvrcpVolumeMax(defaultMax: Int) {
+        if (defaultMax <= 0) return
+        runBlocking {
+            dataStore.updateData { storage ->
+                val builder = storage.toBuilder()
+                for ((address, device) in storage.devicesMap) {
+                    val settings = device.avrcpSettings
+                    if (settings.hasVolume() && !settings.hasVolumeMax()) {
+                        val tagged = settings.toBuilder().setVolumeMax(defaultMax)
+                        val updated = device.toBuilder().setAvrcpSettings(tagged).build()
+                        builder.putDevices(address, updated)
+                    }
+                }
+                builder.build()
+            }
         }
     }
 
-    fun setAvrcpVolume(device: BluetoothDevice, newVolume: Int) {
+    fun getAvrcpVolume(device: BluetoothDevice, defaultValue: Int, max: Int): Int {
+        val settings = getDeviceProto(device)?.avrcpSettings
+        if (settings == null || !settings.hasVolume()) return defaultValue
+        val storedMax = if (settings.hasVolumeMax()) settings.volumeMax else max
+        return VolumeScaling.scaleDown(settings.volume, storedMax, max)
+    }
+
+    fun setAvrcpVolume(device: BluetoothDevice, newVolume: Int, max: Int) {
+        if (max <= 0) return
+        val clamped = newVolume.coerceIn(0, max)
         updateDevice(device) { existingDevice ->
             val settings = existingDevice.avrcpSettings
-            if (settings.hasVolume() && settings.volume == newVolume) {
+            if (settings.hasVolume() && settings.volume == clamped && settings.volumeMax == max) {
                 existingDevice
             } else {
-                logEvent(device, "Storing AVRCP Volume = $newVolume")
-                existingDevice.copy { avrcpSettings = avrcpSettings.copy { volume = newVolume } }
+                logEvent(device, "Storing AVRCP Volume = $clamped/$max")
+                existingDevice.copy {
+                    avrcpSettings =
+                        avrcpSettings.copy {
+                            volume = clamped
+                            volumeMax = max
+                        }
+                }
             }
         }
     }

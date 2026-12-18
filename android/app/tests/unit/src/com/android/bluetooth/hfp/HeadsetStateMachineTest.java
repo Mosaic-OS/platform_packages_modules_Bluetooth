@@ -65,6 +65,7 @@ import android.content.ContentResolver;
 import android.content.Intent;
 import android.content.res.Resources;
 import android.database.Cursor;
+import android.media.AudioDeviceVolumeManager;
 import android.media.AudioManager;
 import android.net.Uri;
 import android.os.Build;
@@ -89,6 +90,7 @@ import androidx.test.filters.MediumTest;
 import androidx.test.platform.app.InstrumentationRegistry;
 
 import com.android.bluetooth.TestLooper;
+import com.android.bluetooth.audio_util.VolumeTestUtils;
 import com.android.bluetooth.btservice.RemoteDevices;
 import com.android.bluetooth.btservice.SilenceDeviceManager;
 import com.android.bluetooth.flags.Flags;
@@ -1301,6 +1303,7 @@ public class HeadsetStateMachineTest extends BaseRealStorageManagerTest {
     public void testProcessVolumeEvent_withVolumeTypeSpk() {
         doReturn(mDevice).when(mHeadsetService).getActiveDevice();
         AudioManager mockAudioManager = mock(AudioManager.class);
+        doReturn(15).when(mockAudioManager).getStreamMaxVolume(anyInt());
         doReturn(1).when(mockAudioManager).getStreamVolume(AudioManager.STREAM_BLUETOOTH_SCO);
         doReturn(mockAudioManager).when(mSystemInterface).getAudioManager();
 
@@ -1316,6 +1319,7 @@ public class HeadsetStateMachineTest extends BaseRealStorageManagerTest {
     public void testProcessVolumeEvent_withVolumeTypeSpkAndStreamVoiceCall() {
         doReturn(mDevice).when(mHeadsetService).getActiveDevice();
         AudioManager mockAudioManager = mock(AudioManager.class);
+        doReturn(15).when(mockAudioManager).getStreamMaxVolume(anyInt());
         doReturn(1).when(mockAudioManager).getStreamVolume(AudioManager.STREAM_VOICE_CALL);
         doReturn(mockAudioManager).when(mSystemInterface).getAudioManager();
 
@@ -1334,6 +1338,7 @@ public class HeadsetStateMachineTest extends BaseRealStorageManagerTest {
 
         doReturn(mDevice).when(mHeadsetService).getActiveDevice();
         AudioManager mockAudioManager = mock(AudioManager.class);
+        doReturn(15).when(mockAudioManager).getStreamMaxVolume(anyInt());
         doReturn(1).when(mockAudioManager).getStreamVolume(anyInt());
         doReturn(mockAudioManager).when(mSystemInterface).getAudioManager();
 
@@ -1353,6 +1358,7 @@ public class HeadsetStateMachineTest extends BaseRealStorageManagerTest {
 
         doReturn(mDevice).when(mHeadsetService).getActiveDevice();
         AudioManager mockAudioManager = mock(AudioManager.class);
+        doReturn(15).when(mockAudioManager).getStreamMaxVolume(anyInt());
         doReturn(1).when(mockAudioManager).getStreamVolume(anyInt());
         doReturn(mockAudioManager).when(mSystemInterface).getAudioManager();
 
@@ -1369,6 +1375,7 @@ public class HeadsetStateMachineTest extends BaseRealStorageManagerTest {
 
         doReturn(mDevice).when(mHeadsetService).getActiveDevice();
         AudioManager mockAudioManager = mock(AudioManager.class);
+        doReturn(15).when(mockAudioManager).getStreamMaxVolume(anyInt());
         doReturn(1).when(mockAudioManager).getStreamVolume(anyInt());
         doReturn(mockAudioManager).when(mSystemInterface).getAudioManager();
 
@@ -1385,6 +1392,12 @@ public class HeadsetStateMachineTest extends BaseRealStorageManagerTest {
         int originalVolume = mStateMachine.mSpeakerVolume;
         mStateMachine.mSpeakerVolume = 0;
         int vol = 10;
+
+        doReturn(100).when(mAudioManager).getStreamMaxVolume(anyInt());
+        doReturn(67).when(mAudioManager).getStreamVolume(anyInt());
+        AudioDeviceVolumeManager volumes = mock(AudioDeviceVolumeManager.class);
+        doReturn(volumes).when(mSystemInterface).getAudioDeviceVolumeManager();
+        VolumeTestUtils.mockRoutedVolume(mAudioManager, volumes);
 
         // Send INTENT_SCO_VOLUME_CHANGED message
         Intent volumeChange = new Intent(AudioManager.ACTION_VOLUME_CHANGED);

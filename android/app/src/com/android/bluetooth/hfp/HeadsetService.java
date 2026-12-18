@@ -63,6 +63,7 @@ import android.util.Log;
 import com.android.bluetooth.BluetoothStatsLog;
 import com.android.bluetooth.Util;
 import com.android.bluetooth.btservice.ActiveDeviceManager;
+import com.android.bluetooth.audio_util.VolumeScaling;
 import com.android.bluetooth.btservice.AdapterService;
 import com.android.bluetooth.btservice.InteropUtil;
 import com.android.bluetooth.flags.Flags;
@@ -263,12 +264,40 @@ public class HeadsetService extends ConnectableProfile {
         IntentFilter filter = new IntentFilter();
         filter.setPriority(IntentFilter.SYSTEM_HIGH_PRIORITY);
         filter.addAction(Intent.ACTION_BATTERY_CHANGED);
+        filter.addAction(VolumeScaling.ACTION_MAX_CHANGED);
         if (!android.media.audio.Flags.unifyAbsoluteVolumeManagement()) {
             filter.addAction(AudioManager.ACTION_VOLUME_CHANGED);
         }
         filter.addAction(AudioManager.ACTION_MICROPHONE_MUTE_CHANGED);
         filter.addAction(BluetoothDevice.ACTION_CONNECTION_ACCESS_REPLY);
         registerReceiver(mHeadsetReceiver, filter);
+    }
+
+    static int callVolumeStream() {
+        return android.media.audio.Flags.deprecateStreamBtSco()
+                ? AudioManager.STREAM_VOICE_CALL : AudioManager.STREAM_BLUETOOTH_SCO;
+    }
+
+    @VisibleForTesting
+    void onVolumeRangeChanged() {
+        synchronized (mStateMachines) {
+            if (mActiveDevice == null) return;
+            if (android.media.audio.Flags.unifyAbsoluteVolumeManagement()) {
+                initializeDeviceAbsoluteVolumeBehavior(mActiveDevice);
+            }
+            HeadsetStateMachine stateMachine = mStateMachines.get(mActiveDevice);
+            if (stateMachine != null) {
+                AudioManager audio = mSystemInterface.getAudioManager();
+                int stream = mAudioManagerDeviceVolumeListener != null
+                                && audio.getMode() == AudioManager.MODE_ASSISTANT_CONVERSATION
+                        ? AudioManager.STREAM_ASSISTANT
+                        : isSingleVolumeDevice() ? AudioManager.STREAM_MUSIC : callVolumeStream();
+                int gain = VolumeScaling.current(
+                        audio, mSystemInterface.getAudioDeviceVolumeManager(), stream,
+                        VolumeScaling.HFP_MAX_GAIN);
+                stateMachine.sendMessage(HeadsetStateMachine.SCO_VOLUME_CHANGED, gain);
+            }
+        }
     }
 
     @RequiresApi(Build.VERSION_CODES_FULL.BAKLAVA_1)
@@ -283,13 +312,14 @@ public class HeadsetService extends ConnectableProfile {
                 isSingleVolumeDevice() ? AudioManager.STREAM_MUSIC : AudioManager.STREAM_VOICE_CALL;
         VolumeInfo volumeInfo =
                 new VolumeInfo.Builder(volStream)
-                        .setMaxVolumeIndex(audioManager.getStreamMaxVolume(volStream))
+                        .setMaxVolumeIndex(Math.max(0, audioManager.getStreamMaxVolume(volStream)))
                         .setMinVolumeIndex(0)
                         .build();
         VolumeInfo volumeInfoAssistant =
                 new VolumeInfo.Builder(AudioManager.STREAM_ASSISTANT)
                         .setMaxVolumeIndex(
-                                audioManager.getStreamMaxVolume(AudioManager.STREAM_ASSISTANT))
+                                Math.max(0, audioManager.getStreamMaxVolume(
+                                        AudioManager.STREAM_ASSISTANT)))
                         .setMinVolumeIndex(0)
                         .build();
         mSystemInterface
@@ -505,6 +535,7 @@ public class HeadsetService extends ConnectableProfile {
                                     .getHeadsetPhoneState()
                                     .setCindBatteryCharge(cindBatteryLevel);
                         }
+                        case VolumeScaling.ACTION_MAX_CHANGED -> onVolumeRangeChanged();
                         case AudioManager.ACTION_VOLUME_CHANGED -> {
                             if (android.media.audio.Flags.unifyAbsoluteVolumeManagement()) {
                                 break;
@@ -512,10 +543,7 @@ public class HeadsetService extends ConnectableProfile {
 
                             int streamType =
                                     intent.getIntExtra(AudioManager.EXTRA_VOLUME_STREAM_TYPE, -1);
-                            int volStream = AudioManager.STREAM_BLUETOOTH_SCO;
-                            if (android.media.audio.Flags.deprecateStreamBtSco()) {
-                                volStream = AudioManager.STREAM_VOICE_CALL;
-                            }
+                            int volStream = callVolumeStream();
                             if (isSingleVolumeDevice()) {
                                 volStream = AudioManager.STREAM_MUSIC;
                             }
@@ -2315,14 +2343,12 @@ public class HeadsetService extends ConnectableProfile {
         @Override
         public void onAudioDeviceVolumeChanged(
                 @NonNull AudioDeviceAttributes device, @NonNull VolumeInfo vol) {
+            if (!vol.hasStreamType()) return;
             int streamType = vol.getStreamType();
-            int vcVolStream = AudioManager.STREAM_BLUETOOTH_SCO;
-            if (android.media.audio.Flags.deprecateStreamBtSco()) {
-                vcVolStream = AudioManager.STREAM_VOICE_CALL;
-            }
-            if (isSingleVolumeDevice()) {
-                vcVolStream = AudioManager.STREAM_MUSIC;
-            }
+            int vcVolStream =
+                    isSingleVolumeDevice()
+                            ? AudioManager.STREAM_MUSIC
+                            : AudioManager.STREAM_VOICE_CALL;
             Log.i(
                     TAG,
                     "In onAudioDeviceVolumeChanged streamType: "
@@ -2337,13 +2363,22 @@ public class HeadsetService extends ConnectableProfile {
                                 + ", expected "
                                 + AudioManager.STREAM_ASSISTANT
                                 + " or "
-                                + vcVolStream);
+                                + AudioManager.STREAM_VOICE_CALL);
                 return;
             }
+            int gain = vol.isMuted() ? 0 : VolumeScaling.scale(
+                    vol.getVolumeIndex(), vol.getMaxVolumeIndex(), VolumeScaling.HFP_MAX_GAIN);
+            if (vol.getMaxVolumeIndex()
+                    != mSystemInterface.getAudioManager().getStreamMaxVolume(streamType)) {
+                gain = Math.min(gain, VolumeScaling.current(
+                        mSystemInterface.getAudioManager(),
+                        mSystemInterface.getAudioDeviceVolumeManager(),
+                        streamType, VolumeScaling.HFP_MAX_GAIN));
+            }
+            final int speakerGain = gain;
             doForEachConnectedStateMachine(
-                    stateMachine ->
-                            stateMachine.sendMessage(
-                                    HeadsetStateMachine.SCO_VOLUME_CHANGED, vol.getVolumeIndex()));
+                    stateMachine -> stateMachine.sendMessage(
+                            HeadsetStateMachine.SCO_VOLUME_CHANGED, speakerGain));
         }
 
         @Override
