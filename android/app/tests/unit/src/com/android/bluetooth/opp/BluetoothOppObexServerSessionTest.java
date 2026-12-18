@@ -21,17 +21,20 @@ import static com.android.bluetooth.TestUtils.mockGetSystemService;
 
 import static com.google.common.truth.Truth.assertThat;
 
+import static org.junit.Assert.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doCallRealMethod;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 
 import android.app.NotificationManager;
 import android.content.Context;
@@ -62,6 +65,8 @@ import org.mockito.Mock;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.util.List;
+import java.util.Map;
 
 /** Test cases for {@link BluetoothOppObexServerSession}. */
 @RunWith(BluetoothTestRunner.class)
@@ -75,6 +80,8 @@ public class BluetoothOppObexServerSessionTest {
     @Mock Context mMockContext;
 
     private static final String TEST_PREF = "OppObexServer";
+    private static final Map<String, String> MIME_BY_EXTENSION =
+            Map.of("apk", "application/vnd.android.package-archive");
 
     private final Context mContext = InstrumentationRegistry.getInstrumentation().getContext();
     private final PowerManager mPowerManager = mContext.getSystemService(PowerManager.class);
@@ -200,6 +207,16 @@ public class BluetoothOppObexServerSessionTest {
     }
 
     @Test
+    public void onPut_withMissingLengthInHeader_returnsLengthRequired() throws IOException {
+        HeaderSet headerSet = new HeaderSet();
+        headerSet.setHeader(HeaderSet.NAME, "file.txt");
+        doReturn(headerSet).when(mOperation).getReceivedHeader();
+
+        assertThat(mServerSession.onPut(mOperation))
+                .isEqualTo(ResponseCodes.OBEX_HTTP_LENGTH_REQUIRED);
+    }
+
+    @Test
     public void onPut_withZeroLengthNameInHeader_returnsHttpBadRequest() throws IOException {
         String name = "";
         long length = 10;
@@ -213,40 +230,119 @@ public class BluetoothOppObexServerSessionTest {
     }
 
     @Test
-    public void onPut_withNoMimeTypeInHeader_returnsHttpBadRequest() throws IOException {
-        String name = "randomFile";
-        long length = 10;
-        String mimeType = null;
-        HeaderSet headerSet = new HeaderSet();
-        doReturn(headerSet).when(mOperation).getReceivedHeader();
-        headerSet.setHeader(HeaderSet.NAME, name);
-        headerSet.setHeader(HeaderSet.LENGTH, length);
-        headerSet.setHeader(HeaderSet.TYPE, mimeType);
-        assertThat(mServerSession.onPut(mOperation)).isEqualTo(ResponseCodes.OBEX_HTTP_BAD_REQUEST);
+    public void resolveInboundMimeType_apkExtensionOverridesHeader() {
+        assertEquals(
+                "application/vnd.android.package-archive",
+                Constants.resolveInboundMimeType("app.APK", "text/plain", MIME_BY_EXTENSION::get));
     }
 
     @Test
-    public void onPut_withUnsupportedMimeTypeInHeader_returnsHttpBadRequest() throws IOException {
-        String name = "randomFile.3danimation";
-        long length = 10;
-        String mimeType = "3danimation/superultrasonic";
-        HeaderSet headerSet = new HeaderSet();
-        headerSet.setHeader(HeaderSet.NAME, name);
-        headerSet.setHeader(HeaderSet.LENGTH, length);
-        headerSet.setHeader(HeaderSet.TYPE, mimeType);
-        doReturn(headerSet).when(mOperation).getReceivedHeader();
-        assertThat(mServerSession.onPut(mOperation))
-                .isEqualTo(ResponseCodes.OBEX_HTTP_UNSUPPORTED_TYPE);
+    public void resolveInboundMimeType_unknownExtensionUsesHeader() {
+        assertEquals(
+                "model/vnd.example+zip",
+                Constants.resolveInboundMimeType(
+                        "scene.unknown", "model/vnd.example+zip", MIME_BY_EXTENSION::get));
+    }
+
+    @Test
+    public void resolveInboundMimeType_extensionlessNameUsesNormalizedHeader() {
+        assertEquals(
+                "image/tiff",
+                Constants.resolveInboundMimeType(
+                        "apk", "IMAGE/TIFF ; version=6", MIME_BY_EXTENSION::get));
+    }
+
+    @Test
+    public void resolveInboundMimeType_missingHeaderUsesOctetStream() {
+        for (String name : List.of("README", "report.unknown", "report.")) {
+            assertEquals(
+                    name,
+                    "application/octet-stream",
+                    Constants.resolveInboundMimeType(name, null, MIME_BY_EXTENSION::get));
+        }
+    }
+
+    @Test
+    public void resolveInboundMimeType_invalidHeaderUsesOctetStream() {
+        for (String header :
+                List.of(
+                        "",
+                        "text",
+                        "text/",
+                        "/plain",
+                        "text/plain/extra",
+                        "-a/b",
+                        "a/.b",
+                        "a/b c",
+                        "a/b%",
+                        "a/\u212A",
+                        "a/b\r\n",
+                        "*/*",
+                        "text/*",
+                        "*/plain")) {
+            assertEquals(
+                    header,
+                    "application/octet-stream",
+                    Constants.resolveInboundMimeType("README", header, MIME_BY_EXTENSION::get));
+        }
+    }
+
+    @Test
+    public void resolveInboundMimeType_acceptsRestrictedNameCharacters() {
+        String header = "3d/x!#$&^_.+-9";
+        assertEquals(
+                header, Constants.resolveInboundMimeType("README", header, MIME_BY_EXTENSION::get));
+    }
+
+    @Test
+    public void resolveInboundMimeType_enforcesLengthBeforeParameters() {
+        String longestType = "x/" + "a".repeat(125);
+        assertEquals(
+                longestType,
+                Constants.resolveInboundMimeType(
+                        "README", longestType + "; version=1", MIME_BY_EXTENSION::get));
+        assertEquals(
+                "application/octet-stream",
+                Constants.resolveInboundMimeType(
+                        "README", longestType + "a", MIME_BY_EXTENSION::get));
     }
 
     @Test
     public void onPut_returnsObexHttpOk() throws IOException {
-        // The flow of this test is as follow
-        // onPut(mOperation) -> check many fileName, length, mimeType from op.getReceivedHeader()
-        // insert the newly received info into ContentResolver
-        // unblock the server and remove timeout message
-        // modify mInfo & mFileInfo, manipulate receiveFile() then return ResponseCodes.OBEX_HTTP_OK
+        setUpReceiveFile(mock(OutputStream.class));
+        assertThat(mServerSession.onPut(mOperation)).isEqualTo(ResponseCodes.OBEX_HTTP_OK);
+    }
 
+    @Test
+    public void onPut_withOutputCloseFailure_removesFailedFile() throws IOException {
+        OutputStream output = mock(OutputStream.class);
+        setUpReceiveFile(output);
+        doThrow(new IOException()).when(output).close();
+
+        assertThat(mServerSession.onPut(mOperation))
+                .isEqualTo(ResponseCodes.OBEX_HTTP_INTERNAL_ERROR);
+        assertThat(mServerSession.mInfo.mStatus).isEqualTo(BluetoothShare.STATUS_FILE_ERROR);
+        verify(mMethodProxy)
+                .contentResolverDelete(
+                        any(), eq(mServerSession.mFileInfo.mInsertUri), isNull(), isNull());
+    }
+
+    @Test
+    public void onPut_withOutputFlushFailure_closesOutputAndRemovesFailedFile() throws IOException {
+        OutputStream output = mock(OutputStream.class);
+        setUpReceiveFile(output);
+        doThrow(new IOException()).when(output).flush();
+
+        assertThat(mServerSession.onPut(mOperation))
+                .isEqualTo(ResponseCodes.OBEX_HTTP_INTERNAL_ERROR);
+        assertThat(mServerSession.mInfo.mStatus).isEqualTo(BluetoothShare.STATUS_FILE_ERROR);
+        verify(output).close();
+        verify(mMethodProxy)
+                .contentResolverDelete(
+                        any(), eq(mServerSession.mFileInfo.mInsertUri), isNull(), isNull());
+    }
+
+    private void setUpReceiveFile(OutputStream os) throws IOException {
         Assume.assumeTrue(
                 "Ignore test when if there is not media mounted",
                 Environment.getExternalStorageState().equals(Environment.MEDIA_MOUNTED));
@@ -313,13 +409,10 @@ public class BluetoothOppObexServerSessionTest {
 
         // manipulate ReceiveFile
         InputStream is = mock(InputStream.class);
-        OutputStream os = mock(OutputStream.class);
         doReturn(is).when(mOperation).openInputStream();
         doReturn(10).when(mOperation).getMaxPacketSize();
         doReturn(os).when(mMethodProxy).contentResolverOpenOutputStream(any(), eq(uri));
         doReturn((int) length, -1).when(is).read(any());
-
-        assertThat(mServerSession.onPut(mOperation)).isEqualTo(ResponseCodes.OBEX_HTTP_OK);
     }
 
     @Test

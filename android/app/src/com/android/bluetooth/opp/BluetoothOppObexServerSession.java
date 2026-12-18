@@ -58,7 +58,6 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.util.Arrays;
-import java.util.Locale;
 
 /** This class runs as an OBEX server */
 public class BluetoothOppObexServerSession extends ServerRequestHandler
@@ -180,8 +179,8 @@ public class BluetoothOppObexServerSession extends ServerRequestHandler
             return ResponseCodes.OBEX_HTTP_BAD_REQUEST;
         }
 
-        if (length == 0) {
-            Log.w(TAG, "length is 0, reject the transfer");
+        if (length == null || length == 0) {
+            Log.w(TAG, "length is missing or 0, reject the transfer");
             return ResponseCodes.OBEX_HTTP_LENGTH_REQUIRED;
         }
 
@@ -190,34 +189,9 @@ public class BluetoothOppObexServerSession extends ServerRequestHandler
             return ResponseCodes.OBEX_HTTP_BAD_REQUEST;
         }
 
-        // First we look for the mime type in the Android map
-        String extension, type;
-        int dotIndex = name.lastIndexOf(".");
-        if (dotIndex < 0 && mimeType == null) {
-            Log.w(TAG, "There is no file extension or mime type, reject the transfer");
-            return ResponseCodes.OBEX_HTTP_BAD_REQUEST;
-        } else {
-            extension = name.substring(dotIndex + 1).toLowerCase(Locale.ROOT);
-            MimeTypeMap map = MimeTypeMap.getSingleton();
-            type = map.getMimeTypeFromExtension(extension);
-            Log.v(TAG, "Mimetype guessed from extension " + extension + " is " + type);
-            if (type != null) {
-                mimeType = type;
-            } else {
-                if (mimeType == null) {
-                    Log.w(TAG, "Can't get mimetype, reject the transfer");
-                    return ResponseCodes.OBEX_HTTP_UNSUPPORTED_TYPE;
-                }
-            }
-            mimeType = mimeType.toLowerCase(Locale.ROOT);
-        }
-
-        // Reject anything outside the "acceptlist" plus unspecified MIME Types.
-        if (mimeType == null
-                || !Constants.mimeTypeMatches(mimeType, Constants.ACCEPTABLE_SHARE_INBOUND_TYPES)) {
-            Log.w(TAG, "mimeType is null or in unacceptable list, reject the transfer");
-            return ResponseCodes.OBEX_HTTP_UNSUPPORTED_TYPE;
-        }
+        mimeType =
+                Constants.resolveInboundMimeType(
+                        name, mimeType, MimeTypeMap.getSingleton()::getMimeTypeFromExtension);
 
         ContentValues values = new ContentValues();
         values.put(BluetoothShare.FILENAME_HINT, name);
@@ -478,11 +452,22 @@ public class BluetoothOppObexServerSession extends ServerRequestHandler
             }
         }
 
+        if (os != null) {
+            try (OutputStream output = os) {
+                output.flush();
+            } catch (IOException e) {
+                Log.e(TAG, "Error when closing stream after send");
+                if (position == fileInfo.mLength) {
+                    status = BluetoothShare.STATUS_FILE_ERROR;
+                }
+            }
+        }
+
         if (mInterrupted) {
             Log.d(TAG, "receiving file interrupted by user.");
             status = BluetoothShare.STATUS_CANCELED;
         } else {
-            if (position == fileInfo.mLength) {
+            if (position == fileInfo.mLength && status == -1) {
                 Log.d(TAG, "Receiving file completed for " + fileInfo.mFileName);
                 status = BluetoothShare.STATUS_SUCCESS;
             } else {
@@ -490,15 +475,6 @@ public class BluetoothOppObexServerSession extends ServerRequestHandler
                 if (status == -1) {
                     status = BluetoothShare.STATUS_UNKNOWN_ERROR;
                 }
-            }
-        }
-
-        if (os != null) {
-            try {
-                os.flush();
-                os.close();
-            } catch (IOException e) {
-                Log.e(TAG, "Error when closing stream after send");
             }
         }
         BluetoothOppUtility.cancelNotification(mContext);
