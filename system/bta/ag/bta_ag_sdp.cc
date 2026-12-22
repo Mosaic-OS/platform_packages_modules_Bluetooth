@@ -99,6 +99,11 @@ static const tBTA_AG_SDP_CBACK bta_ag_sdp_cback_tbl[] = {bta_ag_sdp_cback_1, bta
  ******************************************************************************/
 static void bta_ag_sdp_cback(tSDP_STATUS status, uint8_t idx) {
   log::verbose("status:0x{:x}", status);
+  /* The AG code cancels a search and releases the database itself. Another search can be started
+   * for the scb before a posted result is handled, which would be taken as the result of that. */
+  if (status == tSDP_STATUS::SDP_CANCEL) {
+    return;
+  }
   tBTA_AG_SCB* p_scb = bta_ag_scb_by_idx(idx);
   if (p_scb) {
     uint16_t event;
@@ -566,5 +571,9 @@ void bta_ag_do_disc(tBTA_AG_SCB* p_scb, tBTA_SERVICE_MASK service) {
  *
  ******************************************************************************/
 void bta_ag_free_db(tBTA_AG_SCB* p_scb, const tBTA_AG_DATA& /*data*/) {
+  /* A stale result of an earlier search can get here while a newer search uses the database */
+  if (p_scb->p_disc_db != nullptr) {
+    (void)get_legacy_stack_sdp_api()->SDP_CancelServiceSearch(p_scb->p_disc_db);
+  }
   osi_free_and_reset((void**)&p_scb->p_disc_db);
 }
